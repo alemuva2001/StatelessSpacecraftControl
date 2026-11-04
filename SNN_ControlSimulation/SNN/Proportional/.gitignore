@@ -1,2 +1,5 @@
 __pycache__/
-outputs/
+outputs/**
+!outputs/**/
+!outputs/**/*.pt
+!outputs/**/*.pth

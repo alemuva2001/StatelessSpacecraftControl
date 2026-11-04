@@ -1,28 +1,29 @@
 """Independent bridge: initialize(checkpoint), reset(), step(H,W,2) -> 3 Nm."""
 from pathlib import Path
+import os
 import numpy as np
 import torch
-from proportional_model import ProportionalSNN, preprocess, device_auto
+from proportional_model import build_model, preprocess, device_auto
 from proportional_data import TARGET_KIND
 
-DEFAULT_CHECKPOINT = Path(__file__).resolve().parents[1] / 'outputs' / 'run_150ep_mps' / 'best.pt'
+DEFAULT_CHECKPOINT = Path(__file__).resolve().parents[1] / 'outputs' / 'run_original_data_neurald_encoder_mps' / 'best_mse.pt'
 
 
 class Predictor:
     def __init__(self, checkpoint=None, device='auto'):
         self.device = device_auto() if device=='auto' else device
-        ckpt_path = Path(checkpoint) if checkpoint is not None else DEFAULT_CHECKPOINT
+        ckpt_path = Path(checkpoint) if checkpoint is not None else Path(os.environ.get('SNN_P_CHECKPOINT',str(DEFAULT_CHECKPOINT)))
         if ckpt_path.is_file():
             ck=torch.load(ckpt_path,map_location='cpu',weights_only=False)
             if ck.get('target_kind') != TARGET_KIND:
                 raise ValueError('Checkpoint must explicitly declare target_kind=p_plus_gyro')
-            self.model=ProportionalSNN(**ck['config']).to(self.device).eval()
+            self.model=build_model(ck['config']).to(self.device).eval()
             try:
                 self.model.load_state_dict(ck['model'],strict=True)
             except RuntimeError as exc:
                 raise RuntimeError(
                     f'NeuralP checkpoint incompatible with current architecture: {ckpt_path}. '
-                    'Use a checkpoint trained with the gated recurrent model; legacy first/ weights are not compatible.'
+                    'The weights must match the architecture declared in checkpoint config.'
                 ) from exc
             self.scale=torch.tensor(ck['scale'],device=self.device)
             self.dt=ck['dt']; self.sensor_shape=tuple(ck['sensor_shape'])
@@ -55,6 +56,19 @@ class Predictor:
 
 
 _predictor=None
+
+
+def set_checkpoint_override(checkpoint=''):
+    """Temporary selection survives InitFcn/module reload; no state reset here."""
+    previous=os.environ.get('SNN_P_CHECKPOINT','')
+    checkpoint=str(checkpoint)
+    if checkpoint:
+        path=Path(checkpoint).resolve()
+        if not path.is_file(): raise FileNotFoundError(path)
+        os.environ['SNN_P_CHECKPOINT']=str(path)
+    else:
+        os.environ.pop('SNN_P_CHECKPOINT',None)
+    return previous
 
 def initialize(checkpoint=None, device='cpu'):
     global _predictor

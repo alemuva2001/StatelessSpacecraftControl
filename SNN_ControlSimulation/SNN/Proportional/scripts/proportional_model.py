@@ -15,6 +15,16 @@ def device_auto():
     return 'cpu'
 
 
+def build_model(config):
+    config=dict(config)
+    kind=config.pop('model_type','proportional')
+    if kind=='neurald_transfer':
+        from neurald_transfer_model import NeuralDTransferSNN
+        return NeuralDTransferSNN(**config)
+    if kind!='proportional': raise ValueError(f'Unknown model_type: {kind}')
+    return ProportionalSNN(**config)
+
+
 def preprocess(x, size=64):
     """Channel-first binary ON/OFF; area pooling identical in training/inference."""
     if x.ndim != 4 or x.shape[1] != 2:
@@ -25,11 +35,17 @@ def preprocess(x, size=64):
 
 
 class ProportionalSNN(nn.Module):
-    def __init__(self, size=64, hidden=64, feature_grid=4):
+    def __init__(self, size=64, hidden=64, feature_grid=4, spatial_reduction='average'):
         super().__init__()
         if feature_grid < 1 or feature_grid > ((size+1)//2+1)//2:
             raise ValueError('feature_grid must fit the second convolution output')
-        self.config = dict(size=size, hidden=hidden, feature_grid=feature_grid)
+        if spatial_reduction not in ('average','learned'):
+            raise ValueError('spatial_reduction must be average or learned')
+        spatial_size=((size+1)//2+1)//2
+        if spatial_reduction=='learned' and spatial_size % feature_grid:
+            raise ValueError('Learned reduction requires feature_grid to divide the LIF2 spatial size')
+        self.config = dict(size=size, hidden=hidden, feature_grid=feature_grid,
+                           spatial_reduction=spatial_reduction)
         self.conv1 = nn.Conv2d(2, 8, 5, stride=2, padding=2, bias=False)
         self.conv2 = nn.Conv2d(8, 16, 3, stride=2, padding=1, bias=False)
         kw = dict(beta=0.9, threshold=0.05, spike_grad=surrogate.fast_sigmoid())
@@ -41,6 +57,16 @@ class ProportionalSNN(nn.Module):
         nn.init.zeros_(self.delta.bias)
         nn.init.zeros_(self.gate.weight)
         nn.init.constant_(self.gate.bias, -2.0)
+        # Shared spatial weights within each channel, no temporal window or mixing
+        # of spike/membrane channels. Create AFTER existing layers to preserve their
+        # seeded initialisation. Uniform initial weights reproduce average pooling.
+        if spatial_reduction=='learned':
+            block=spatial_size//feature_grid
+            self.spatial_pool=nn.Conv2d(32,32,kernel_size=block,stride=block,
+                                       groups=32,bias=False)
+            nn.init.constant_(self.spatial_pool.weight,1.0/(block*block))
+        else:
+            self.spatial_pool=nn.AdaptiveAvgPool2d((feature_grid,feature_grid))
 
     def initial(self, batch=1, device=None):
         device = device or next(self.parameters()).device
@@ -62,7 +88,7 @@ class ProportionalSNN(nn.Module):
         active = (x.flatten(1).sum(1,keepdim=True) > 0)
         s1,n1 = self.lif1(self.conv1(x),m1)
         s2,n2 = self.lif2(self.conv2(s1),m2)
-        features = F.adaptive_avg_pool2d(torch.cat((s2,n2),1),(self.config['feature_grid'],self.config['feature_grid'])).flatten(1)
+        features = self.spatial_pool(torch.cat((s2,n2),1)).flatten(1)
         nh = self.gru(torch.cat((features,error),1),h)
         he = torch.cat((nh,error),1)
         g = torch.sigmoid(self.gate(he))

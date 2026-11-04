@@ -1,14 +1,15 @@
 % dataset_generation.m — common event dataset with separate P/D labels
 % First approach: fixed inertia, variable initial attitude + variable w_0
-clc; close all; clearvars -except dataset_options;
+%clc;
+close all; clearvars -except dataset_options;
 if ~exist('dataset_options','var'), dataset_options=struct(); end
 set(0, 'DefaultFigureWindowStyle', 'normal');
 tic;
 % =========================================================================
 % CONFIGURATION
 % =========================================================================
-initial_episode = 1;         % Episodio por el que empezar a numerar
-num_episodes    = 150;       % Cuántos episodios generar en esta sesión
+initial_episode = 151;         % Episodio por el que empezar a numerar
+num_episodes    = 250;       % Cuántos episodios generar en esta sesión
 sim_time        = 100;      % Perturbations
 sim_time_       = 120;      % Simulation time
 dt              = 0.01;     % Simulation timestep
@@ -22,8 +23,11 @@ project_root = fileparts(simulation_dir);
 addpath(simulation_dir);
 data_dir = fullfile(project_root,'Data'); % shared by NeuralD and NeuralP
 
+
+% Dataset generation configuration
+
 % Optional overrides for reproducible small checks; normal interactive defaults above.
-allowed_options={'initial_episode','num_episodes','sim_time_','data_dir','seed','p_time','p_val','fail_fast'};
+allowed_options={'initial_episode','num_episodes','sim_time_','data_dir','seed','p_time','p_val','fail_fast','star_seed','NeuralD','NeuralP','Ideal','q_0','w_0','I','save_events'};
 assert(all(ismember(fieldnames(dataset_options),allowed_options)), 'Unknown dataset_options field.');
 if isfield(dataset_options,'initial_episode'), initial_episode=dataset_options.initial_episode; end
 if isfield(dataset_options,'num_episodes'), num_episodes=dataset_options.num_episodes; end
@@ -34,10 +38,16 @@ assert(isfield(dataset_options,'p_time')==isfield(dataset_options,'p_val'), 'Sup
 
 % Funcionamiento de la simulación
 Ideal         = 1;  % Usa omega y q_err ideales [1] o Usa omega y q_err estimados [0]
-USE_SNN       = 0;  % Compila la red al iniciar la simulación [1] o no la compila [0]
+USE_SNN       = 1;  % Compila la red al iniciar la simulación [1] o no la compila [0]
 PD_CONTROLLER = 1;  % Para ajustar la diferencia de timestep entre simulacion y estimacion [1] (Dejar siempre a 1)
 NeuralD       = 0;  % Utiliza como componente derivativa la red [1] o el PD convencional [0]    
-NeuralP       = 0;  % Utiliza como componente proporcional la red [1] o el PD convencional [0]
+NeuralP       = 1;  % Utiliza como componente proporcional la red [1] o el PD convencional [0]
+
+for option_name = {'NeuralD','NeuralP','Ideal'}
+    key=option_name{1};
+    if isfield(dataset_options,key), eval([key '=dataset_options.(key);']); end
+end
+USE_SNN = double(NeuralD || NeuralP);
 
 label_torque_tolerance = 1e-10; % N*m; valida T_D=-K_D*omega seleccionada por Ideal
 
@@ -114,8 +124,21 @@ for ep = initial_episode : (initial_episode + num_episodes - 1)
     q_0 = eul2quat([yaw, pitch, roll]);
     A_0 = R_c;
 
+    if isfield(dataset_options,'q_0')
+        q_0=dataset_options.q_0(:)'/norm(dataset_options.q_0);
+        R_c=quat2rotm(q_0); A_0=R_c;
+    end
+    % Override plant inertia after nominal gains have been computed.
+    if isfield(dataset_options,'I'), I=dataset_options.I; end
+
     % Star field
+    % Optional controlled experiment: change only stars, preserve other RNG draws.
+    if isfield(dataset_options,'star_seed')
+        star_rng_state = rng;
+        rng(dataset_options.star_seed,'twister');
+    end
     [stars, s_intensity] = generateStars(200, 1000, 5000);
+    if isfield(dataset_options,'star_seed'), rng(star_rng_state); end
     % stars_ = load("Starfield_Test.mat");
     % s_intensity_ = load("S_intensity_Test.mat");
     % stars = stars_.stars;
@@ -123,6 +146,8 @@ for ep = initial_episode : (initial_episode + num_episodes - 1)
     
     % Initial angular velocity
     w_0 = zeros(3,1); % -0.05 + (0.1).*rand(3, 1);
+
+    if isfield(dataset_options,'w_0'), w_0=dataset_options.w_0(:); end
 
     % Perturbations
     p1 = randi([-8, 8], 3, 1);
@@ -186,6 +211,25 @@ for ep = initial_episode : (initial_episode + num_episodes - 1)
         torque_p_source = 'reconstructed P+gyro, verified against total-D';
     end
     torque_total = result.T_control_PID;
+    % Applied branches differ from the conventional teacher when a SNN controls.
+    if NeuralP
+        torque_applied_p = result.T_SNN_P;
+    else
+        torque_applied_p = torque_p;
+    end
+    torque_neural_d_raw = [];
+    if NeuralD
+        if ismember('T_SNN_D',result.who)
+            torque_neural_d_raw = result.T_SNN_D;
+        else
+            torque_neural_d_raw = result.T_control_SNN;
+        end
+        % Model/Discrete Transfer Fcn: (1-alpha_f)/(z-alpha_f), zero IC.
+        % Includes one sample of delay; reconstruct independently of total torque.
+        torque_applied_d = filter([0 1-alpha_f],[1 -alpha_f],torque_neural_d_raw,[],1);
+    else
+        torque_applied_d = torque_pid;
+    end
     q_sim = result.q;
     time = result.tout(:);
     event_time = time;
@@ -288,7 +332,9 @@ for ep = initial_episode : (initial_episode + num_episodes - 1)
         pure_torque_P = q_error_control(:,2:4).*kp;
         % Fixed target contract: P plus gyro, never accept pure P silently.
         expected_torque_P = pure_torque_P + torque_gyro;
-        label_torque_decomposition_error = vecnorm(torque_total-torque_pid-torque_p,2,2);
+        assert(isequal(size(torque_applied_p),size(torque_p)) && ...
+            isequal(size(torque_applied_d),size(torque_pid)), 'Applied branch log size mismatch.');
+        label_torque_decomposition_error = vecnorm(torque_total-torque_applied_d-torque_applied_p,2,2);
         label_torque_p_error = vecnorm(torque_p-expected_torque_P,2,2);
     end
     % T_D debe concordar con la velocidad seleccionada en el controlador:
@@ -317,11 +363,15 @@ for ep = initial_episode : (initial_episode + num_episodes - 1)
         'convergence_time', convergence_time, ...
         'sim_duration',     sim_elapsed ...
     );
+    meta.derivative_filter = struct('tau_f',tau_f,'alpha_f',alpha_f, ...
+        'numerator',[0 1-alpha_f],'denominator',[1 -alpha_f], ...
+        'source','reconstructed from raw NeuralD; zero initial state; one sample delay');
     meta.recovered = recovered;
     meta.label_torque_p_error_max = max(label_torque_p_error);
     meta.label_torque_decomposition_error_max = max(label_torque_decomposition_error);
     meta.torque_p_source = torque_p_source;
     meta.target_kind = 'p_plus_gyro';
+    meta.applied_torque_definition = 'torque_total = torque_applied_p + torque_applied_d; torque_p is conventional P+gyro teacher';
     meta.torque_p_definition = '+Kp .* q_error_control(:,2:4) + omega x (I*omega); excludes D';
     meta.quaternion_error_definition = 'inv(q_selected) Hamilton-product q_0; scalar first; no hemisphere flip';
     meta.recovery_time_s = recovery_time_s;
@@ -372,13 +422,15 @@ for ep = initial_episode : (initial_episode + num_episodes - 1)
         review_episodes(end+1) = ep;
     end
 
-    save(sprintf('%s/ep_%04d_events.mat', episode_dir, ep), ...
-         'events_matrix','event_time', '-v7.3');
+    if ~isfield(dataset_options,'save_events') || dataset_options.save_events
+        save(sprintf('%s/ep_%04d_events.mat', episode_dir, ep), ...
+             'events_matrix','event_time', '-v7.3');
+    end
     
     % Necesarios para auditar las etiquetas, independientemente de GUARDA_VEL.
     save(sprintf('%s/ep_%04d_states.mat', episode_dir, ep), ...
         'torque_p','kp','q_error_control','expected_torque_P','label_torque_p_error', ...
-        'torque_total','torque_gyro','label_torque_decomposition_error','torque_pid','omega_sim','omega_estimated','q_sim','time','time_control', ...
+        'torque_neural_d_raw','torque_total','torque_applied_p','torque_applied_d','torque_gyro','label_torque_decomposition_error','torque_pid','omega_sim','omega_estimated','q_sim','time','time_control', ...
         'expected_torque_D','label_torque_error','angular_error_deg', ...
         'reference_rate_error','rate_error_under_diagnostic_tolerance','meta');
 

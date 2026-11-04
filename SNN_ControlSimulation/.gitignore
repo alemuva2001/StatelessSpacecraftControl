@@ -90,3 +90,17 @@ matlab_crash_dump*
 /webcam_input.py
 
 # NOTA: Los pesos (*.pth, *.pt) se incluyen para comparar versiones.
+
+# Local evaluation comparison
+/SNN/Proportional/scripts/compare_resolutions.py
+
+/SNN/Proportional/scripts/test_torque_objective.py
+
+/SNN/Proportional/scripts/compare_balanced.py
+
+/SNN/Proportional/scripts/diagnose_validation_signs.py
+
+/SNN/Proportional/scripts/validation_event_patterns.py
+/SNN/Proportional/scripts/evaluate_axis_diagnostic.py
+
+/SNN/Proportional/scripts/evaluate_star_fields.py

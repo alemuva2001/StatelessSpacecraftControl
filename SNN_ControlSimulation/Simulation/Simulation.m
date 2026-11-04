@@ -17,7 +17,7 @@ set(groot, 'defaultLegendFontSize', 14); % Tamaño del texto en las leyendas
 Ideal         = 0;  % Usa omega y q_err reales [1] o Usa omega y q_err estimados [0]
 USE_SNN       = 1;  % Compila la red al iniciar la simulación [1] o no la compila [0]
 PD_CONTROLLER = 1;  % Para ajustar la diferencia de timestep entre simulacion y estimacion [1] (Dejar siempre a 1)
-NeuralD       = 0;  % Utiliza como componente derivativa la red [1] o el PD convencional [0]   
+NeuralD       = 1;  % Utiliza como componente derivativa la red [1] o el PD convencional [0]   
 NeuralP       = 1;  % Utiliza como componente proporciona la red [1] o el PD convencional [0]   
 
 %% Data
@@ -114,18 +114,18 @@ p1 = randi([-8, 8], 3, 1);
 p2 = randi([-8, 8], 3, 1);
 p3 = randi([-8, 8], 3, 1);
 % Implementacion original: tres pulsos rectangulares de 0.1 s.
-% p_val = [zeros(3,2), p1, zeros(3,2), p2, zeros(3,2), p3, zeros(3,2)] * 1e-3;
+p_val = [zeros(3,2), p1, zeros(3,2), p2, zeros(3,2), p3, zeros(3,2)] * 1e-3;
 
 pt1 = randi([5, int32(sim_time/3-5)]);
 pt2 = randi([int32(sim_time/3+5), int32(sim_time/3+sim_time/3-5)]);
 pt3 = randi([int32(2*sim_time/3+5), int32(sim_time-20)]);
-% p_time = [0 pt1-0.1 pt1 pt1+0.1 pt2-0.1 pt2 pt2+0.1 pt3-0.1 pt3 pt3+0.1 1000];
+p_time = [0 pt1-0.1 pt1 pt1+0.1 pt2-0.1 pt2 pt2+0.1 pt3-0.1 pt3 pt3+0.1 1000];
 
 % Sin indicar tipo, sortea un perfil por eje y por perturbacion.
 % Conserva el impulso absoluto de los pulsos originales; requiere Lookup Flat.
 excitation_options = struct('vary_parameters',true,'recovery_margin',30);
 [p_time, p_val, excitation_info] = generate_excitation_profiles( ...
-    [], [p1 p2 p3]*1e-3, dt, [], sim_time_, true, excitation_options);
+    [], [p1 p2 p3]*1e-3, dt, "impulse", sim_time_, true, excitation_options);
 last_disturbance_end = excitation_info.last_disturbance_end;
 disp('Perfiles de excitacion (filas X,Y,Z; columnas perturbaciones 1,2,3):');
 disp(excitation_info.profiles);
@@ -133,14 +133,6 @@ disp('Instantes iniciales por eje [s]:');
 disp(excitation_info.start_times);
 fprintf('Ultima excitacion termina en %.1f s; margen final %.1f s.\n', ...
     last_disturbance_end,excitation_info.recovery_margin_actual);
-
-% p_val = [0 0  2e-4 0 0 -5e-4 0 0  7e-4 0 0;
-%          0 0 -6e-4 0 0  7e-4 0 0  3e-4 0 0;
-%          0 0 -3e-4 0 0  6e-4 0 0  6e-4 0 0]*4;
-% p_time = [0	8.9	9 9.1 46.9 47 47.1 65.9	66 66.1	1000];
-% pt1 = p_time(3);
-% pt2 = p_time(6);
-% pt3 = p_time(9);
 
 sim_options.SolverType = 'Fixed-step';
 sim_options.Solver = 'ode4';
@@ -454,12 +446,9 @@ hold off
 
 % =========================================================================
 % >>> [MARCA PARA ALEJANDRO: FUNCIONES A REEMPLAZAR / SIMPLIFICAR] <<<
-% Anteriormente aquí se llamaba a 'build_torque_comparison' (en Generated/scripts).
-% Implementa aquí tu lógica sencilla para representar los pares de control
-% (por ejemplo, leyendo directamente result.T_control_PID, result.T_SNN_P,
-%  result.T_SNN_D o result.T_control_SNN sobre result.tout, similar a DibujaTorque.m).
+% Función auxiliar reactivada mientras se prepara su sustitución simplificada.
+% build_torque_comparison está en Generated/scripts.
 % =========================================================================
-%{
 addpath(fullfile(fileparts(fileparts(mfilename('fullpath'))),'Generated','scripts'));
 torque_comparison = build_torque_comparison(result, NeuralD, NeuralP, Ideal, ...
     [Kp_x Kp_y Kp_z], I);
@@ -496,7 +485,6 @@ ax2=torque_axes(1); ax3=torque_axes(2); ax4=torque_axes(3);
 % Sincroniza el zoom y el desplazamiento solo en el eje del tiempo (x)
 linkaxes([ax1, ax2, ax3, ax4], 'x');
 xlim([0 120])
-%}
 
 exportgraphics(f_ErrorTorque, 'Error_Torque_Fine.pdf', 'ContentType', 'vector');
 
@@ -504,11 +492,9 @@ fprintf("Error y T_control: %.3f s\n", toc)
 
 % =========================================================================
 % >>> [MARCA PARA ALEJANDRO: COMPARACIÓN DE RAMAS P Y D] <<<
-% Anteriormente aquí se llamaba a 'plot_torque_branches' (en Generated/scripts).
-% Si deseas visualizar las ramas proporcional y derivativa por separado,
-% implementa aquí tu gráfico simple sin depender de Generated/scripts.
+% Función auxiliar reactivada mientras se prepara su sustitución simplificada.
+% plot_torque_branches está en Generated/scripts.
 % =========================================================================
-%{
 [f_ProportionalTorque, f_DerivativeTorque] = plot_torque_branches( ...
     torque_comparison, excitation_info.start_times);
 branch_plot_dir = fullfile(fileparts(fileparts(mfilename('fullpath'))), ...
@@ -518,7 +504,6 @@ exportgraphics(f_ProportionalTorque, fullfile(branch_plot_dir, ...
     'Proportional_Torque.pdf'), 'ContentType','vector');
 exportgraphics(f_DerivativeTorque, fullfile(branch_plot_dir, ...
     'Derivative_Torque.pdf'), 'ContentType','vector');
-%}
 
 %% Representacion de eventos
 % 1. Encontrar los índices lineales donde hay eventos (valores 'true')
