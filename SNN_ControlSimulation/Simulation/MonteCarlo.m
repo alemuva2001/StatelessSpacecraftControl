@@ -3,18 +3,16 @@
 % Without mc_options, all parameter groups vary.
 clearvars -except mc_options;
 if ~exist('mc_options','var'), mc_options=struct(); end
-assert(isstruct(mc_options) && isscalar(mc_options),'mc_options debe ser una estructura escalar.');
-dataset_options=mc_options;
+assert(isstruct(mc_options) && isscalar(mc_options), 'mc_options must be a scalar struct.');
+dataset_options = mc_options;
 clear mc_options; % Options apply to this invocation only.
 set(0, 'DefaultFigureWindowStyle', 'normal');
 
 tic;
-% =========================================================================
-% CONFIGURATION
-% =========================================================================
-episodes_per_type = 200;                % Casos por tipo de experimento
-initial_episode   = 1;                  % Primer episodio de esta ejecución
-num_episodes      = episodes_per_type;  % Casos por llamada
+% Configuration
+episodes_per_type = 200;                % Episodes per experiment type
+initial_episode   = 1;                  % Starting episode index
+num_episodes      = episodes_per_type;  % Episodes to run in this call
 sim_time          = 100;                % Perturbations
 sim_time_         = 120;                % Simulation time
 dt                = 0.01;               % Simulation timestep
@@ -32,7 +30,7 @@ if isfield(dataset_options,'vary')
 end
 
 assert(all(ismember(selected,experiment_names)), ...
-    'Opciones: velocity, attitude, inertia, perturbation.');
+    'Allowed vary options: velocity, attitude, inertia, perturbation.');
 
 if isempty(selected),selected=experiment_names;end
 selected=experiment_names(ismember(experiment_names,selected)); % Stable folder order.
@@ -47,8 +45,11 @@ data_dir = fullfile(project_root,'MonteCarlo');
 
 
 % Optional overrides for reproducible small checks; normal interactive defaults above.
-allowed_options={'vary','initial_episode','num_episodes','sim_time_','data_dir','seed','fail_fast','star_seed','NeuralD','Ideal','save_events'};
+allowed_options={'vary','initial_episode','num_episodes','sim_time_','data_dir','seed','fail_fast','NeuralD','Ideal','save_events', ...
+    'speed_range','attitude_max_deg','inertia_scale_range','perturbation_factor','replay_states_file','replay_speed'};
 assert(all(ismember(fieldnames(dataset_options),allowed_options)), 'Unknown dataset_options field.');
+assert(~isfield(dataset_options,'replay_speed') || isfield(dataset_options,'replay_states_file'), ...
+    'replay_speed requires replay_states_file.');
 if isfield(dataset_options,'initial_episode'), initial_episode=dataset_options.initial_episode; end
 if isfield(dataset_options,'num_episodes'), num_episodes=dataset_options.num_episodes; end
 if isfield(dataset_options,'sim_time_'), sim_time_=dataset_options.sim_time_; end
@@ -58,14 +59,14 @@ if isfield(dataset_options,'seed'), base_seed = dataset_options.seed; end
 last_episode = initial_episode + num_episodes - 1;
 assert(initial_episode >= 1 && num_episodes >= 1 && ...
        initial_episode == fix(initial_episode) && num_episodes == fix(num_episodes), ...
-       'initial_episode y num_episodes deben ser enteros positivos.');
+       'initial_episode and num_episodes must be positive integers.');
 
-% Funcionamiento de la simulación
-Ideal         = 1;  % Usa omega y q_err ideales [1] o Usa omega y q_err estimados [0]
-USE_SNN       = 1;  % Compila la red al iniciar la simulación [1] o no la compila [0]
-PD_CONTROLLER = 1;  % Para ajustar la diferencia de timestep entre simulacion y estimacion [1] (Dejar siempre a 1)
-NeuralD       = 1;  % Utiliza como componente derivativa la red [1] o el PD convencional [0]    
-NeuralP       = 0;  % Utiliza como componente proporcional la red [1] o el PD convencional [0]
+% Simulation mode flags
+Ideal         = 1;  % 1: use true omega and q_err; 0: use EKF-estimated states
+USE_SNN       = 1;  % 1: enable SNN Python bridge; 0: disable SNN blocks
+PD_CONTROLLER = 1;  % 1: synchronize control and estimation timesteps (keep at 1)
+NeuralD       = 1;  % 1: use SNN for derivative torque; 0: conventional D branch
+NeuralP       = 0;  % 1: use SNN for proportional torque; 0: conventional P branch
 
 for option_name = {'NeuralD','Ideal'}
     key=option_name{1};
@@ -73,13 +74,13 @@ for option_name = {'NeuralD','Ideal'}
 end
 USE_SNN = double(NeuralD || NeuralP);
 
-label_torque_tolerance = 1e-10; % N*m; valida T_D=-K_D*omega seleccionada por Ideal
+label_torque_tolerance = 1e-10; % [Nm] verifies T_D = -K_D*omega for the selected Ideal mode
 
 controller_name='PD';
 if NeuralD,controller_name='NeuralD';end
 data_dir=fullfile(data_dir,experiment_name,controller_name);
 
-% Criterios de evaluacion
+% Episode evaluation and stability criteria
 recovery_threshold_deg = 5.0;
 recovery_hold_s = 2;
 instability_error_threshold_deg = 90;
@@ -87,8 +88,8 @@ instability_trend_min_error_deg = 60;
 instability_trend_threshold_deg_s = 1;
 instability_window_s = 5;
 instability_trend_window_s = 10;
-% Umbral solo diagnostico para comparar velocidad estimada y real.
-reference_rate_tolerance = 0.01; % rad/s; no invalida la etiqueta del controlador
+% Diagnostic-only threshold comparing estimated vs. true angular rate
+reference_rate_tolerance = 0.01; % [rad/s] does not invalidate controller labels
 review_dir = fullfile(data_dir,'review');
 unstable_dir = fullfile(data_dir,'unstable');
 
@@ -119,7 +120,7 @@ P0 = diag([sigma_q, sigma_q, sigma_q, sigma_q, sigma_w, sigma_w, sigma_w]); % Co
 
 % Fixed PID gains (tuned for this inertia)
 wn = 0.5; zeta = sqrt(2)/2;
-% El termino proporcional utiliza q_e,v, aproximadamente theta_e/2.
+% Proportional term uses vector quaternion error q_e,v ~ theta_e/2.
 Kp_x = 2*I(1,1)*(wn^2); Kd_x = I(1,1)*2*zeta*wn; Ki_x = 0.0;
 Kp_y = 2*I(2,2)*(wn^2); Kd_y = I(2,2)*2*zeta*wn; Ki_y = 0.0;
 Kp_z = 2*I(3,3)*(wn^2); Kd_z = I(3,3)*2*zeta*wn; Ki_z = 0.0;
@@ -138,16 +139,24 @@ excitation_options=struct('vary_parameters',true,'recovery_margin',30);
         sim_time_,false,excitation_options);
 
 % Editable random ranges; gains remain tuned to nominal inertia.
-speed_max=0.2;                  % rad/s, vector magnitude
+speed_range=[0 0.2];            % rad/s, vector magnitude
 attitude_max_deg=45;            % +/- degrees per Euler angle
 inertia_scale_range=[0.25 4];   % 
 inertia_shape_range=[0.6 1.4];
-
-% Fixed stars for all episodes and selected groups.
-star_seed=9001;
-if isfield(dataset_options,'star_seed'),star_seed=dataset_options.star_seed;end
-rng(star_seed,'twister');
-[stars,s_intensity]=generateStars(200,1000,5000);
+perturbation_factor=1;
+if isfield(dataset_options,'speed_range'), speed_range=dataset_options.speed_range; end
+if isfield(dataset_options,'attitude_max_deg'), attitude_max_deg=dataset_options.attitude_max_deg; end
+if isfield(dataset_options,'inertia_scale_range'), inertia_scale_range=dataset_options.inertia_scale_range; end
+if isfield(dataset_options,'perturbation_factor'), perturbation_factor=dataset_options.perturbation_factor; end
+validateattributes(speed_range,{'numeric'},{'real','finite','row','numel',2,'nonnegative'});
+validateattributes(inertia_scale_range,{'numeric'},{'real','finite','row','numel',2,'positive'});
+validateattributes(attitude_max_deg,{'numeric'},{'real','finite','scalar','positive','<=',180});
+validateattributes(perturbation_factor,{'numeric'},{'real','finite','scalar','positive'});
+assert(speed_range(2)>=speed_range(1) && inertia_scale_range(2)>=inertia_scale_range(1), ...
+    'Sampling ranges must be ordered [min, max].');
+sampling_ranges=struct('speed_range',speed_range,'attitude_max_deg',attitude_max_deg, ...
+    'inertia_scale_range',inertia_scale_range,'inertia_shape_range',inertia_shape_range, ...
+    'perturbation_factor',perturbation_factor);
 
 % Simulation options
 sim_options.SolverType = 'Fixed-step';
@@ -160,7 +169,7 @@ sim_options.StopTime   = num2str(sim_time_);
 failed_episodes = [];
 review_episodes = [];
 
-fprintf('Monte Carlo: %d episodios, del %d al %d\n', ...
+fprintf('Monte Carlo: %d episodes (%d to %d)\n', ...
         num_episodes, initial_episode, last_episode);
 
 for ep = initial_episode:last_episode
@@ -168,14 +177,14 @@ for ep = initial_episode:last_episode
     episode_seed = base_seed + ep;
     rng(episode_seed, 'twister');
 
-    fprintf('[%03d/%03d] %s | Semilla: %d\n', ...
+    fprintf('[%03d/%03d] %s | Seed: %d\n', ...
             ep,last_episode,experiment_name,episode_seed);
 
     % ALWAYS draw every group, in the same order, regardless of selection.
     Euler=deg2rad(attitude_max_deg)*(2*rand(1,3)-1); % roll, pitch, yaw
     random_parameters.q_0=eul2quat(Euler([3 2 1]));
     direction=randn(3,1); direction=direction/norm(direction);
-    random_parameters.w_0=speed_max*rand*direction;
+    random_parameters.w_0=(speed_range(1)+diff(speed_range)*rand)*direction;
     scale=inertia_scale_range(1)+diff(inertia_scale_range)*rand;
     abc=[.005 .003 .001].*(inertia_shape_range(1)+diff(inertia_shape_range)*rand(1,3));
     
@@ -183,8 +192,12 @@ for ep = initial_episode:last_episode
     random_parameters.I=scale*diag([abc(2)+abc(3),abc(1)+abc(3),abc(1)+abc(2)]);
     p1=randi([-8,8],3,1);p2=randi([-8,8],3,1);p3=randi([-8,8],3,1);
     [random_parameters.p_time,random_parameters.p_val,random_parameters.excitation_info] = ...
-        generate_excitation_profiles([], [p1 p2 p3]*1e-3,dt,"random", ...
+        generate_excitation_profiles([], [p1 p2 p3]*1e-3*perturbation_factor,dt,"random", ...
             sim_time_,false,excitation_options);
+
+    % Same episode RNG sequence for parameters and stars; no separate seed.
+    % Always generate the scene, regardless of the selected groups/controller.
+    [stars,s_intensity]=generateStars(200,1000,5000);
 
     applied_parameters=base_parameters;
     for group=selected
@@ -202,6 +215,48 @@ for ep = initial_episode:last_episode
         end
     end
 
+    % Optional comparison: reuse recorded inputs rather than regenerate them.
+    if isfield(dataset_options,'replay_states_file')
+        assert(num_episodes==1,'Replay accepts one recorded episode per call.');
+        replay=load(dataset_options.replay_states_file,'meta','time');
+        source_meta=replay.meta; source_parameters=source_meta.parameters;
+        assert(source_meta.episode==ep && strcmp(source_meta.experiment_name,experiment_name), ...
+            'Replay episode/group does not match mc_options.');
+        assert(source_parameters.Ideal==Ideal && source_parameters.NeuralP==0, ...
+            'Replay requires the same Ideal setting and NeuralP=0.');
+        assert(abs(source_parameters.dt-dt)<1e-12 && ...
+            abs(source_parameters.dt_control-dt_control)<1e-12 && ...
+            abs(replay.time(end)-sim_time_)<1e-8,'Replay timing differs.');
+        assert(abs(source_meta.derivative_filter.alpha_f-alpha_f)<1e-12, ...
+            'Replay filter differs.');
+        applied_parameters=source_meta.applied_parameters;
+        base_parameters=source_meta.base_parameters;
+        random_parameters=source_meta.random_parameters;
+        sampling_ranges=source_meta.sampling_ranges;
+        episode_seed=source_meta.episode_seed;
+        stars=source_parameters.stars; s_intensity=source_parameters.s_intensity;
+        Kp_x=source_parameters.Kp(1); Kp_y=source_parameters.Kp(2); Kp_z=source_parameters.Kp(3);
+        Kd_x=source_parameters.Kd(1); Kd_y=source_parameters.Kd(2); Kd_z=source_parameters.Kd(3);
+        assert(isequal(applied_parameters.q_0,source_parameters.q_0) && ...
+            isequal(applied_parameters.I,source_parameters.I) && ...
+            isequal(applied_parameters.p_time,source_parameters.p_time) && ...
+            isequal(applied_parameters.p_val,source_parameters.p_val) && ...
+            isequal(applied_parameters.w_0(:),source_meta.w0(:)), ...
+            'Inconsistent recorded replay inputs.');
+    end
+
+    % Controlled speed sweep: preserve the recorded direction and scene.
+    if isfield(dataset_options,'replay_speed')
+        validateattributes(dataset_options.replay_speed,{'numeric'}, ...
+            {'real','finite','scalar','nonnegative'});
+        assert(strcmp(experiment_name,'velocity'),'replay_speed is for velocity episodes.');
+        source_speed=norm(source_meta.w0);
+        assert(source_speed>0,'Recorded velocity must have a direction.');
+        applied_parameters.w_0=dataset_options.replay_speed*source_meta.w0(:)/source_speed;
+        random_parameters.w_0=applied_parameters.w_0;
+        sampling_ranges.speed_range=[dataset_options.replay_speed dataset_options.replay_speed];
+    end
+
     q_0=applied_parameters.q_0;
     w_0=applied_parameters.w_0;
     I=applied_parameters.I;
@@ -212,10 +267,10 @@ for ep = initial_episode:last_episode
     disturbance_end=excitation_info.last_disturbance_end;
 
     % --- Simulate ---
-    % No sobrescribir episodios ya generados, tampoco los pendientes de revision.
+    % Do not overwrite existing episodes (including review or unstable folders).
     assert(~isfile(fullfile(data_dir,sprintf('ep_%04d_states.mat',ep))) && ...
         ~isfile(fullfile(review_dir,sprintf('ep_%04d_states.mat',ep))), ...
-        'El episodio %d ya existe. Cambia initial_episode o data_dir.',ep);
+        'Episode %d already exists. Change initial_episode or data_dir.',ep);
     for check_dir = {data_dir,review_dir,unstable_dir}
         assert(~isfile(fullfile(check_dir{1},sprintf('ep_%04d_events.mat',ep))) && ...
                ~isfile(fullfile(check_dir{1},sprintf('ep_%04d_states.mat',ep))), ...
@@ -232,7 +287,7 @@ for ep = initial_episode:last_episode
         continue;
     end
 
-    % --- Registrar y clasificar; no borrar episodios por falta de convergencia ---
+    % --- Log and classify episode (retain non-convergent episodes for analysis) ---
     omega_sim  = result.w;
     torque_pid = result.T_control_D; % legacy field: D only
     kp = [Kp_x Kp_y Kp_z];
@@ -258,16 +313,11 @@ for ep = initial_episode:last_episode
     else
         torque_applied_p = torque_p;
     end
-    torque_neural_d_raw = [];
     if NeuralD
-        if ismember('T_SNN_D',result.who)
-            torque_neural_d_raw = result.T_SNN_D;
-        else
-            torque_neural_d_raw = result.T_control_SNN;
-        end
-        % Model/Discrete Transfer Fcn: (1-alpha_f)/(z-alpha_f), zero IC.
-        % Includes one sample of delay; reconstruct independently of total torque.
-        torque_applied_d = filter([0 1-alpha_f],[1 -alpha_f],torque_neural_d_raw,[],1);
+        % Model logs T_SNN_D AFTER Discrete Transfer Fcn, at the PID input.
+        % This is already filtered: do not apply the filter a second time.
+        assert(ismember('T_SNN_D',result.who), 'Missing filtered T_SNN_D log.');
+        torque_applied_d = result.T_SNN_D;
     else
         torque_applied_d = torque_pid;
     end
@@ -281,7 +331,7 @@ for ep = initial_episode:last_episode
     eventos_4d    = cat(4, result.Events_ON, result.Events_OFF);
     events_matrix = permute(eventos_4d, [4, 1, 2, 3]);
 
-    % Error angular real respecto a la referencia inicial; q y -q equivalentes.
+    % True angular error relative to initial reference attitude (q and -q are equivalent).
     state_times_valid = size(q_sim,1)==numel(time) && size(omega_sim,1)==numel(time) && ...
         numel(time)>1 && all(isfinite(time)) && all(diff(time)>0);
     numerical_valid = all(isfinite(q_sim),'all') && all(isfinite(omega_sim),'all') && ...
@@ -337,7 +387,7 @@ for ep = initial_episode:last_episode
             end
         end
     end
-    % No alinear por indice ni interpolar silenciosamente frecuencias diferentes.
+    % Verify exact sample alignment without silent interpolation across rates.
     synchronized = state_times_valid && size(events_matrix,4)==numel(event_time) && ...
         size(torque_pid,1)==numel(time_control) && ...
         isequal(size(torque_p),[numel(time_control),3]) && ...
@@ -378,8 +428,8 @@ for ep = initial_episode:last_episode
         label_torque_decomposition_error = vecnorm(torque_total-torque_applied_d-torque_applied_p,2,2);
         label_torque_p_error = vecnorm(torque_p-expected_torque_P,2,2);
     end
-    % T_D debe concordar con la velocidad seleccionada en el controlador:
-    % real si Ideal~=0, estimada si Ideal==0. El error del EKF es diagnostico.
+    % T_D must match the angular rate used by the controller (true if Ideal~=0,
+    % estimated if Ideal==0). EKF rate error is logged for diagnostics only.
     label_consistent = synchronized && numerical_valid && ...
         all(isfinite(label_torque_error)) && max(label_torque_error)<=label_torque_tolerance && ...
         all(isfinite(label_torque_p_error)) && max(label_torque_p_error)<=label_torque_tolerance && ...
@@ -394,7 +444,7 @@ for ep = initial_episode:last_episode
     % Recovery remains a separate outcome metric; non-recovered but finite episodes
     % can still teach the derivative branch how the PD teacher responds off-nominal.
     training_ready = label_consistent && numerical_valid && synchronized && completed_horizon && ~instability_detected;
-    % Alias antiguo: ahora es tiempo desde el final de la ultima perturbacion.
+    % Compatibility alias: time elapsed since the end of the last disturbance.
     convergence_time = recovery_time_s;
 
     % --- Save ---
@@ -405,15 +455,24 @@ for ep = initial_episode:last_episode
         'sim_duration',     sim_elapsed ...
     );
     meta.episode_seed = episode_seed;
+    meta.sampling_ranges = sampling_ranges;
+    if isfield(dataset_options,'replay_speed')
+        meta.speed_sweep=struct('source_speed',source_speed,'requested_speed',dataset_options.replay_speed, ...
+            'direction',source_meta.w0(:)/source_speed);
+    end
     meta.selected_groups = selected;
-    meta.star_seed = star_seed;
+    meta.random_generation = 'single episode_seed: parameters, then stars';
+    if isfield(dataset_options,'replay_states_file')
+        meta.replay_source=dataset_options.replay_states_file;
+        meta.random_generation='recorded parameters and stars reused from replay_source';
+    end
     meta.base_parameters = base_parameters;
     meta.random_parameters = random_parameters;
     meta.applied_parameters = applied_parameters;
     meta.experiment_name = experiment_name;
     meta.derivative_filter = struct('tau_f',tau_f,'alpha_f',alpha_f, ...
         'numerator',[0 1-alpha_f],'denominator',[1 -alpha_f], ...
-        'source','reconstructed from raw NeuralD; zero initial state; one sample delay');
+        'source','T_SNN_D measured after Simulink Discrete Transfer Fcn');
     meta.recovered = recovered;
     meta.label_torque_p_error_max = max(label_torque_p_error);
     meta.label_torque_decomposition_error_max = max(label_torque_decomposition_error);
@@ -459,7 +518,7 @@ for ep = initial_episode:last_episode
         'stars',stars,'s_intensity',s_intensity,'p_time',p_time,'p_val',p_val, ...
         'USE_SNN',USE_SNN,'NeuralD',NeuralD,'NeuralP',NeuralP,'PD_CONTROLLER',PD_CONTROLLER, ...
         'Ideal',Ideal);
-    % El cargador toma los pares del directorio raiz Data; aislar fallos claros.
+    % Isolate non-training-ready episodes into unstable/ or review/ subfolders.
     episode_dir = data_dir;
     if ~training_ready
         if instability_detected
@@ -475,29 +534,28 @@ for ep = initial_episode:last_episode
              'events_matrix','event_time', '-v7.3');
     end
     
-    % Necesarios para auditar las etiquetas, independientemente de GUARDA_VEL.
+    % Save full state and label audit variables.
     save(sprintf('%s/ep_%04d_states.mat', episode_dir, ep), ...
         'torque_p','kp','q_error_control','expected_torque_P','label_torque_p_error', ...
-        'torque_neural_d_raw','torque_total','torque_applied_p','torque_applied_d','torque_gyro','label_torque_decomposition_error','torque_pid','omega_sim','omega_estimated','q_sim','time','time_control', ...
+        'torque_total','torque_applied_p','torque_applied_d','torque_gyro','label_torque_decomposition_error','torque_pid','omega_sim','omega_estimated','q_sim','time','time_control', ...
         'expected_torque_D','label_torque_error','angular_error_deg', ...
         'reference_rate_error','rate_error_under_diagnostic_tolerance','meta');
 
-    fprintf('GUARDADO | %.1fs | recuperado=%d | residual=%.3f deg | recuperacion=%.1fs | T_D consistente=%d | listo=%d\n', ...
+    fprintf('SAVED | %.1fs | recovered=%d | residual=%.3f deg | recovery=%.1fs | T_D consistent=%d | ready=%d\n', ...
         sim_elapsed,recovered,residual_error_deg,recovery_time_s,label_consistent,training_ready);
 
     clear eventos_4d result events_matrix omega_sim torque_pid meta omega_norm;
     Simulink.sdi.clear;
 end
 
-% --- Summary ---
+% Summary
 n_saved = num_episodes - length(failed_episodes);
-fprintf('\n════════════════════════════════════════════\n');
+fprintf('\nMonte Carlo Summary\n');
 fprintf('Saved: %d/%d episodes\n', n_saved, num_episodes);
-fprintf('Entrenables: %d | Revision/inestables: %d (%s, %s)\n', ...
+fprintf('Training-ready: %d | Review/unstable: %d (%s, %s)\n', ...
     n_saved-numel(review_episodes),numel(review_episodes),review_dir,unstable_dir);
 if ~isempty(failed_episodes)
     fprintf('Failed: %s\n', num2str(failed_episodes));
     fprintf('Rerun with: EPISODES_TO_RERUN = [%s]\n', num2str(failed_episodes));
 end
-fprintf('════════════════════════════════════════════\n');
 

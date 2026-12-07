@@ -1,55 +1,80 @@
-function explorador_pixeles(data1, data2)
-    % data1, data2: matrices de 101x101x701 (asumimos que miden lo mismo)
-    [rows, cols, steps] = size(data1);
-    t = 1:steps;
-    
-    % Sumamos la matriz a lo largo de la dimensión 3 (el tiempo) usando valor absoluto
-    matriz_actividad = sum(abs(data1), 3); 
-    
-    fig = figure('Name', 'Explorador de Actividad', 'NumberTitle', 'off', 'Position', [100, 100, 1000, 450]);
-    
-    % Panel 1: Mapa de calor de la ACTIVIDAD TOTAL
+function explorador_pixeles(Events_ON, Events_OFF, t)
+%EXPLORADOR_PIXELES Interactive pixel activity heatmap and time-series viewer.
+%   explorador_pixeles(Events_ON, Events_OFF) displays the cumulative event
+%   activity map (left) and the ON/OFF time series at any clicked pixel (right).
+%
+%   explorador_pixeles(Events_ON, Events_OFF, t) uses the optional time
+%   vector t (length T) for the horizontal axis of the time-series plot.
+
+    assert(ndims(Events_ON) == 3 && isequal(size(Events_ON), size(Events_OFF)), ...
+        'Events_ON and Events_OFF must be 3D arrays [H x W x T] of identical size.');
+
+    % Convert to double so logical simulation outputs work cleanly
+    Events_ON  = double(Events_ON);
+    Events_OFF = double(Events_OFF);
+    [H, W, steps] = size(Events_ON);
+
+    if nargin < 3 || isempty(t)
+        t = 1:steps;
+        x_label = 'Time Step';
+    else
+        t = t(:)';
+        assert(numel(t) == steps, 'Time vector length must match size(Events_ON, 3).');
+        x_label = 'Time [s]';
+    end
+
+    % Accumulate total ON + OFF event activity across time and pick initial pixel
+    activity_map = sum(abs(Events_ON) + abs(Events_OFF), 3);
+    [max_val, max_idx] = max(activity_map(:));
+    if max_val > 0
+        [r0, c0] = ind2sub([H, W], max_idx);
+    else
+        r0 = ceil(H / 2);
+        c0 = ceil(W / 2);
+    end
+
+    figure('Name', 'Pixel Activity Explorer', 'NumberTitle', 'off', ...
+           'Color', 'w', 'Position', [100, 100, 1100, 480]);
+
+    % Left panel: cumulative event activity heatmap with active pixel marker
     ax1 = subplot(1, 2, 1);
-    img = imagesc(matriz_actividad); 
-    colorbar;
-    title('Actividad Total (Data1). Haz clic en un píxel');
-    xlabel('Columna'); ylabel('Fila');
-    
-    % Panel 2: Evolución temporal (Líneas)
+    img = imagesc(ax1, activity_map);
+    axis(ax1, 'image');
+    colorbar(ax1);
+    hold(ax1, 'on');
+    marker = plot(ax1, c0, r0, 'ro', 'MarkerSize', 9, 'LineWidth', 1.8, 'HitTest', 'off');
+    hold(ax1, 'off');
+    title(ax1, 'Total Event Activity (ON + OFF) - Click a pixel');
+    xlabel(ax1, 'Column [px]');
+    ylabel(ax1, 'Row [px]');
+
+    % Right panel: ON/OFF event time evolution for the selected pixel
     ax2 = subplot(1, 2, 2);
-    
-    % --- CORRECCIÓN 1: Guardar handles separados ---
-    line_plot1 = plot(t, squeeze(data1(51, 51, :)), 'LineWidth', 1.5, 'DisplayName', 'Data 1');
-    hold on;
-    line_plot2 = plot(t, squeeze(data2(51, 51, :)), 'LineWidth', 1.5, 'DisplayName', 'Data 2');
-    grid on;
-    legend('show'); % Añadida leyenda
-    title('Evolución Temporal: Fila 51, Col 51');
-    xlabel('Tiempo'); ylabel('Valor');
-    hold off;
-    
-    % --- CORRECCIÓN 2: Pasar todas las variables necesarias al callback ---
-    set(img, 'ButtonDownFcn', @(src, event) actualizar_grafica(src, event, data1, data2, ax2, line_plot1, line_plot2));
+    line_on = plot(ax2, t, squeeze(Events_ON(r0, c0, :)), 'LineWidth', 1.5, 'DisplayName', 'Events ON');
+    hold(ax2, 'on');
+    line_off = plot(ax2, t, squeeze(Events_OFF(r0, c0, :)), 'LineWidth', 1.5, 'DisplayName', 'Events OFF');
+    hold(ax2, 'off');
+    grid(ax2, 'on');
+    legend(ax2, 'show', 'Location', 'best');
+    title(ax2, sprintf('Pixel Evolution: Row %d, Col %d', r0, c0));
+    xlabel(ax2, x_label);
+    ylabel(ax2, 'Event Value');
+
+    % Bind click callback on the heatmap image
+    set(img, 'ButtonDownFcn', @(~, ~) update_pixel_plot(ax1, ax2, Events_ON, Events_OFF, line_on, line_off, marker));
 end
 
-% --- CORRECCIÓN 3: Recibir las nuevas variables ---
-function actualizar_grafica(src, ~, data1, data2, ax2, line_plot1, line_plot2)
-    % Obtener coordenadas exactas del clic
-    coords = get(gca, 'CurrentPoint');
-    c = round(coords(1,1));
-    r = round(coords(1,2));
-    
-    % Validar que el clic no se salga de los límites de la matriz
-    [max_r, max_c, ~] = size(data1);
-    if r > 0 && r <= max_r && c > 0 && c <= max_c
-        % --- CORRECCIÓN 4: Actualizar ambas gráficas ---
-        nuevo_perfil1 = squeeze(data1(r, c, :));
-        nuevo_perfil2 = squeeze(data2(r, c, :));
-        
-        % Actualizar la gráfica de la derecha
-        set(line_plot1, 'YData', nuevo_perfil1);
-        set(line_plot2, 'YData', nuevo_perfil2);
-        
-        title(ax2, sprintf('Evolución del Píxel: Fila %d, Col %d', r, c));
+function update_pixel_plot(ax1, ax2, Events_ON, Events_OFF, line_on, line_off, marker)
+%UPDATE_PIXEL_PLOT Update the right-hand ON/OFF time series and marker on click.
+    coords = get(ax1, 'CurrentPoint');
+    c = round(coords(1, 1));
+    r = round(coords(1, 2));
+
+    [H, W, ~] = size(Events_ON);
+    if r >= 1 && r <= H && c >= 1 && c <= W
+        set(marker,   'XData', c, 'YData', r);
+        set(line_on,  'YData', squeeze(Events_ON(r, c, :)));
+        set(line_off, 'YData', squeeze(Events_OFF(r, c, :)));
+        title(ax2, sprintf('Pixel Evolution: Row %d, Col %d', r, c));
     end
 end

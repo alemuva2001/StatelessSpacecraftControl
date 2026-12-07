@@ -1,1 +1,0 @@
-Derivative/snn_controller.py

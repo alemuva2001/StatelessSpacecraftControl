@@ -1,5 +1,9 @@
 function [torque, telemetry] = snn_controller_P(event_matrix, USE_SNN)
-    % Python calls declared as explicit to avoid C compilation
+%SNN_CONTROLLER_P Simulink interface for the proportional SNN controller.
+%   Calls the Python proportional_inference module to map a two-channel
+%   event frame [H, W, 2] to a 3-axis proportional + gyroscopic torque [Nm].
+
+    % Declare Python and conversion calls as extrinsic for Simulink code generation
     coder.extrinsic('py.importlib.import_module');
     coder.extrinsic('py.importlib.reload');
     coder.extrinsic('py.proportional_inference.initialize');
@@ -12,14 +16,13 @@ function [torque, telemetry] = snn_controller_P(event_matrix, USE_SNN)
         USE_SNN = 1;
     end
 
-    % Output initialization
     torque = zeros(3, 1);
     telemetry = zeros(4, 1);
     if USE_SNN == 0
         return;
     end
 
-    % Initialize only the first time
+    % Initialize the Python module once per simulation run
     persistent initialized
     if isempty(initialized)
         mod = py.importlib.import_module('proportional_inference');
@@ -28,20 +31,13 @@ function [torque, telemetry] = snn_controller_P(event_matrix, USE_SNN)
         initialized = true;
     end
 
-    % Pasamos event_matrix directamente a Python (usa memoryview y evita el fallo de libmwbuffer con NumPy 2.x)
+    % Pass event_matrix directly to Python (uses memoryview for NumPy 2.x compatibility)
     py_out = py.proportional_inference.step(event_matrix);
 
-    % =====================================================================
-    % CONVERSIÓN NATIVA: Simulink compilará esto sin errores.
-    % Convertimos la lista de Python a Cell, y el Cell a array de MATLAB.
-    % =====================================================================
+    % Convert Python list output to a MATLAB double vector
     out_array = double(cell2mat(cell(py_out)));
 
-    % Repartimos los primeros 3 valores al torque proporcional
     torque(1) = out_array(1);
     torque(2) = out_array(2);
     torque(3) = out_array(3);
 end
-
-
-

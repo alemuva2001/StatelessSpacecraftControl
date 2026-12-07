@@ -25,19 +25,27 @@ class Predictor:
                     f'NeuralP checkpoint incompatible with current architecture: {ckpt_path}. '
                     'The weights must match the architecture declared in checkpoint config.'
                 ) from exc
-            self.scale=torch.tensor(ck['scale'],device=self.device)
-            self.dt=ck['dt']; self.sensor_shape=tuple(ck['sensor_shape'])
-            print(f"[SNN_P] Modelo cargado desde {ckpt_path}")
+            self.scale = torch.tensor(ck['scale'], device=self.device)
+            self.dt = ck['dt']
+            self.sensor_shape = tuple(ck['sensor_shape'])
+            print(f"[SNN_P] Model loaded from {ckpt_path}")
         else:
-            raise FileNotFoundError(f"No se encontró el checkpoint P en '{ckpt_path}'. Selecciona pesos compatibles con initialize(checkpoint).")
+            self.model = None
+            self.scale = None
+            self.dt = None
+            self.sensor_shape = None
+            print(f"[WARNING] Proportional SNN checkpoint not found at '{ckpt_path}'.")
+            print("[WARNING] NeuralP will output zero torque (safe to ignore when NeuralP=0).")
         self.reset()
 
     def reset(self):
-        self.state=self.model.initial(device=self.device)
-        self.first=True
+        self.state = self.model.initial(device=self.device) if self.model is not None else None
+        self.first = True
 
     @torch.no_grad()
     def step(self, frame):
+        if self.model is None:
+            return [0.0, 0.0, 0.0]
         try:
             a=np.asarray(memoryview(frame),dtype=np.float32)
         except Exception:

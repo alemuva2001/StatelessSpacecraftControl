@@ -1,63 +1,57 @@
-% Script para visualizar la telemetría de la Red Neuronal Pulsante (SNN)
-% Verifica que el objeto 'result' exista en el Workspace
+%% SNN Controller Telemetry Monitor
+% Plots spiking layer firing rates and GRU activation from a simulation result.
+% Expects 'result' in the MATLAB workspace.
 
-% 1. Extraer el tiempo y los datos
-% Simulink guarda los datos típicamente como objetos 'timeseries' dentro del Dataset
+% Extract time and telemetry array across supported Simulink output formats
 if isa(result.SNN_activity, 'timeseries')
-    tiempo = result.SNN_activity.Time;
-    datos = result.SNN_activity.Data;
+    sim_time = result.SNN_activity.Time;
+    telemetry_data = result.SNN_activity.Data;
 elseif isstruct(result.SNN_activity) && isfield(result.SNN_activity, 'signals')
-    % Compatibilidad con formato antiguo de guardado de Simulink
-    tiempo = result.SNN_activity.time;
-    datos = result.SNN_activity.signals.values;
+    sim_time = result.SNN_activity.time;
+    telemetry_data = result.SNN_activity.signals.values;
 else
-    % Si se guardó como un array directo
-    tiempo = result.tout; 
-    datos = result.SNN_activity;
+    sim_time = result.tout;
+    telemetry_data = result.SNN_activity;
 end
 
-% 2. Asegurar la orientación correcta de la matriz (N pasos de tiempo x 4 señales)
-% Si Simulink expulsó los datos transpuestos [4 x N], los enderezamos
-if size(datos, 2) > size(datos, 1) && size(datos, 1) == 4
-    datos = datos';
+% Ensure [N x 4] orientation
+if size(telemetry_data, 2) > size(telemetry_data, 1) && size(telemetry_data, 1) == 4
+    telemetry_data = telemetry_data';
 end
 
-% 3. Separar las metricas para mayor claridad
-fr_layer1 = datos(:, 1);
-fr_layer2 = datos(:, 2);
-fr_layer3 = datos(:, 3);
-gru_act   = datos(:, 4);
+fr_layer1 = telemetry_data(:, 1);
+fr_layer2 = telemetry_data(:, 2);
+fr_layer3 = telemetry_data(:, 3);
+gru_act   = telemetry_data(:, 4);
 
-% 4. Generar la visualización
-fig = figure('Name', 'Telemetría del Controlador SNN', 'NumberTitle', 'off', ...
+fig = figure('Name', 'SNN Controller Telemetry', 'NumberTitle', 'off', ...
              'Color', 'w', 'Position', [100, 100, 1000, 800]);
 
-% --- Gráfica Superior: Tasas de disparo de las capas SNN ---
+% Firing rates of convolutional spiking layers 1 and 2
 subplot(3, 1, 1);
-plot(tiempo, fr_layer1, 'b', 'LineWidth', 1.5); hold on;
-plot(tiempo, fr_layer2, 'r', 'LineWidth', 1.5);
-title('Actividad Estocastica de las Capas Pulsantes (Firing Rate)');
-ylabel('Proporcion de Disparo');
-legend('Capa Convolucional 1 (Spikes)', 'Capa Convolucional 2 (Spikes)', 'Location', 'best');
+plot(sim_time, fr_layer1, 'b', 'LineWidth', 1.5); hold on;
+plot(sim_time, fr_layer2, 'r', 'LineWidth', 1.5);
+title('Spiking Layer Activity (Firing Rate)');
+ylabel('Firing Rate');
+legend('Conv Layer 1 (Spikes)', 'Conv Layer 2 (Spikes)', 'Location', 'best');
 grid on;
 set(gca, 'FontSize', 11);
 
-% --- Grafica Central: Tasa de disparo de la tercera capa SNN ---
+% Firing rate of spiking layer 3
 subplot(3, 1, 2);
-plot(tiempo, fr_layer3, 'm', 'LineWidth', 1.5);
-title('Actividad de la Capa Pulsante 3');
-ylabel('Proporcion de Disparo');
+plot(sim_time, fr_layer3, 'm', 'LineWidth', 1.5);
+title('Spiking Layer 3 Activity');
+ylabel('Firing Rate');
 grid on;
 set(gca, 'FontSize', 11);
 
-% --- Grafica Inferior: Actividad de la Red Recurrente (GRU) ---
+% Recurrent GRU hidden state magnitude
 subplot(3, 1, 3);
-plot(tiempo, gru_act, 'k', 'LineWidth', 1.5);
-title('Integracion Temporal (Actividad GRU)');
-xlabel('Tiempo de Simulacion (s)', 'FontWeight', 'bold');
-ylabel('Activacion Absoluta Media');
+plot(sim_time, gru_act, 'k', 'LineWidth', 1.5);
+title('Temporal Integration (GRU Activity)');
+xlabel('Simulation Time (s)', 'FontWeight', 'bold');
+ylabel('Mean Absolute Activation');
 grid on;
 set(gca, 'FontSize', 11);
 
-% Sincronizar el zoom en el eje X para todas las gráficas
 linkaxes(findall(fig, 'type', 'axes'), 'x');

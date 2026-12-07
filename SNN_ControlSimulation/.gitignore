@@ -1,4 +1,4 @@
-# Entornos virtuales, credenciales y caches locales
+# Virtual environments, local configs, and caches
 .venv*/
 venv/
 __pycache__/
@@ -10,11 +10,11 @@ __pycache__/
 .env.*
 !.env.example
 
-# Requisitos / Dependencias (a peticion de usuario)
+# Dependency lists
 requirements.txt
 **/requirements.txt
 
-# Archivos de MATLAB/Simulink generados / temporales
+# MATLAB and Simulink generated or temporary files
 slprj/
 *_ert_rtw/
 *_grt_rtw/
@@ -24,7 +24,7 @@ slprj/
 *.slx.original
 matlab_crash_dump*
 
-# Graficas, figuras, imagenes y videos
+# Figures, images, and videos
 *.pdf
 *.PDF
 *.png
@@ -38,25 +38,35 @@ matlab_crash_dump*
 *.avi
 *.mov
 
-# Documentacion Markdown
+# Markdown documentation (keep project READMEs)
 *.md
 *.MD
+!/README.md
+!/Simulation/README.md
+!/SNN/README.md
+!/SNN/Proportional/README.md
+!/Generated/README.md
 
-# Datasets y archivos pesados de datos
+# Datasets and binary data files (keep inference normalization stats)
 /Data*/
 *.mat
 *.npz
+!/SNN/Derivative/Weights/**/dataset_stats.npz
 *.npy
 *.csv
 
-# Logs y carpetas de resultados / salidas
+# Logs and experiment output folders (keep thesis figure scripts)
 *.log
 /output/
 /output_webcam/
-/Generated/
+/Generated/*
+!/Generated/README.md
+!/Generated/Graficas_Draft/
+/Generated/Graficas_Draft/legacy/
+/Generated/Graficas_Draft/THESIS_FIGURE_GUIDELINES.md
 /Network tested architectures/
 
-# Codigo de evaluacion y experimentos generados (MATLAB)
+# MATLAB evaluation and exploratory scripts
 /Simulation/Control_pilot/
 /Simulation/DVS_validation/
 /Simulation/RL_runs/
@@ -67,11 +77,10 @@ matlab_crash_dump*
 /Simulation/rebuild_final_evaluation.m
 /Simulation/run_neuralD_rl.m
 /Simulation/save_quaternion_run.m
-/Simulation/generate_excitation_profiles.m
 /Simulation/ErrorTorque_con_MSE.m
 /Simulation/run_rl_training.m
 
-# Scripts de evaluacion, diagnostico y pruebas (Python)
+# Python evaluation, diagnostic, and test scripts
 **/evaluate_simulation.py
 **/test_rl_finetune.py
 **/create_legacy_stats.py
@@ -79,8 +88,16 @@ matlab_crash_dump*
 **/diagnose.py
 **/reporting.py
 **/test_prototype.py
+/SNN/Proportional/scripts/compare_resolutions.py
+/SNN/Proportional/scripts/test_torque_objective.py
+/SNN/Proportional/scripts/compare_balanced.py
+/SNN/Proportional/scripts/diagnose_validation_signs.py
+/SNN/Proportional/scripts/validation_event_patterns.py
+/SNN/Proportional/scripts/evaluate_axis_diagnostic.py
+/SNN/Proportional/scripts/evaluate_star_fields.py
+/SNN/Proportional/outputs/tests/
 
-# Backups y referencias antiguas
+# Legacy backups and scratch scripts
 /Backup_*/
 /SNN_Version_1(Premeeting)/
 /SNN/neuromorphic_att_est_and_control/
@@ -89,18 +106,4 @@ matlab_crash_dump*
 /test_webcam.py
 /webcam_input.py
 
-# NOTA: Los pesos (*.pth, *.pt) se incluyen para comparar versiones.
-
-# Local evaluation comparison
-/SNN/Proportional/scripts/compare_resolutions.py
-
-/SNN/Proportional/scripts/test_torque_objective.py
-
-/SNN/Proportional/scripts/compare_balanced.py
-
-/SNN/Proportional/scripts/diagnose_validation_signs.py
-
-/SNN/Proportional/scripts/validation_event_patterns.py
-/SNN/Proportional/scripts/evaluate_axis_diagnostic.py
-
-/SNN/Proportional/scripts/evaluate_star_fields.py
+# Note: Model weights (*.pth, *.pt) remain tracked for version comparison.

@@ -5,7 +5,10 @@ import random
 import hashlib
 from pathlib import Path
 from tqdm import tqdm
-from reporting import plot_history
+try:
+    from reporting import plot_history
+except ImportError:
+    plot_history = None
 import numpy as np
 import torch
 from proportional_data import load_episode, make_split, verify_split, sensor_shape, TARGET_KIND, overfit_scene_split
@@ -240,11 +243,13 @@ def main():
                         scheduler_state=scheduler.state_dict() if scheduler is not None else None)
         best,best_mse=save_epoch_checkpoints(checkpoint,out,best,best_mse)
         (out/'history.json').write_text(json.dumps(history,indent=2))
-        plot_history(history,out/'training_history.png',score_label)
+        if plot_history is not None:
+            plot_history(history,out/'training_history.png',score_label)
     print(f'\nTraining complete. Best {score_label.lower()} {args.loss} objective: {best:.6f}')
     print(f"Best model weights: {out/'best.pt'}")
     print(f"Best MSE weights: {out/'best_mse.pt'} ({best_mse:.6f})")
     print(f"Last epoch weights: {out/'last.pt'}")
-    print(f"Training curves: {out/'training_history.png'}")
+    if plot_history is not None:
+        print(f"Training curves: {out/'training_history.png'}")
 
 if __name__=='__main__': main()
